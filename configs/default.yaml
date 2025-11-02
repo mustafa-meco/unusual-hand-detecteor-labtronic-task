@@ -1,0 +1,91 @@
+# Default Configuration for Unusual Object Detector
+# Hardware: Generic configuration suitable for development and testing
+
+system:
+  device: "auto"  # auto, cuda, cpu
+  batch_size: 1
+  num_workers: 2
+  memory_limit_mb: 100
+
+# Person Detection (YOLOv8n)
+person_detector:
+  model_path: "models/yolov8n-person.onnx"
+  confidence_threshold: 0.3
+  person_height_min: 20    # pixels
+  person_height_max: 800   # pixels
+  nms_threshold: 0.4
+
+# Pose Estimation (MediaPipe)
+pose_estimator:
+  model_complexity: 1  # 0, 1, 2 (higher = more accurate, slower)
+  min_detection_confidence: 0.5
+  min_tracking_confidence: 0.5
+  wrist_keypoints: [15, 16]  # Left wrist, Right wrist
+
+# Multi-Object Tracking - Improved stability
+tracker:
+  algorithm: "sort"
+  max_disappeared: 10  # Reduced from 30 for faster track deletion
+  min_hits: 2          # Reduced from 3 for faster track confirmation
+  iou_threshold: 0.5   # Increased from 0.3 for stricter matching
+
+# Hand Processing
+hand_cropper:
+  expansion_factor: 1.2  # Reduced from 1.5 for tighter hand regions (20% margin)
+  target_size: [128, 128]
+  heuristic_width_ratio: 0.2  # Fallback: 20% of person width
+
+# Temporal Enhancement
+enhancer:
+  buffer_size: 5
+  upscale_factor: 2
+  method: "bicubic"
+  latency_budget_ms: 2
+
+# Object Classification
+objectness_classifier:
+  model_path: "models/mobilenetv3-objectness.onnx"
+  threshold: 0.7
+
+object_classifier:
+  model_path: "models/mobilenetv3-classifier.onnx" 
+  threshold: 0.7
+  classes: ["phone", "bag", "cup", "umbrella"]
+
+# Novelty Detection
+novelty_detector:
+  model_path: "models/novelty-svm.pkl"
+  weirdness_threshold: 0.7
+  mahalanobis_fallback: true
+
+# Visualization
+visualizer:
+  person_color: [0, 255, 0]      # Green
+  hand_color: [255, 0, 0]        # Blue  
+  object_color: [0, 255, 255]    # Yellow
+  unusual_color: [0, 0, 255]     # Red
+  font_scale: 0.6
+  thickness: 2
+  show_fps: true
+  show_confidence: true
+
+# Logging
+logging:
+  level: "INFO"
+  file: "logs/detection.log"
+  max_size_mb: 10
+  backup_count: 3
+
+# Privacy
+privacy:
+  blur_faces: false
+  blur_hands: false
+  anonymize_ids: false
+  retention_days: 30
+
+# Performance
+performance:
+  max_fps: 30
+  frame_skip: 1
+  buffer_size: 10
+  gpu_memory_fraction: 0.5

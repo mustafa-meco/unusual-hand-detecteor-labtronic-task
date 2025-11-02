@@ -1,0 +1,459 @@
+"""Multi-object tracking module with ByteTrack and SORT algorithms.
+
+Tracks detected persons across frames to maintain consistent identities.
+"""
+
+import numpy as np
+import logging
+from typing import List, Dict, Option        # Update matched tracks
+        
+        for det_idx, track_id in matches:
+            detection = detections[det_idx]
+            track = self.tracks[track_id]
+            
+            # Update track with min_hits parameter
+            track.update(detection.bbox, detection.confidence, self.min_hits)
+            
+            # Only assign track ID to detection if track is confirmed
+            if track.state == "confirmed":
+                updated_detections[det_idx].track_id = track_id
+                logger.debug(f"Updated confirmed track {track_id} with detection {det_idx}")
+            else:
+                # Keep track_id as None for tentative tracks
+                updated_detections[det_idx].track_id = None
+                logger.debug(f"Updated tentative track {track_id} with detection {det_idx}")taclasses import dataclass
+import time
+from collections import defaultdict
+
+from ..models.entities import PersonDetection, BoundingBox
+from ..utils.logging import setup_logging
+
+logger = setup_logging().logger
+
+
+@dataclass
+class Track:
+    """Represents a single object track."""
+    
+    track_id: int
+    bbox: BoundingBox
+    confidence: float
+    age: int = 0
+    hit_streak: int = 0
+    time_since_update: int = 0
+    state: str = "tentative"  # tentative, confirmed, deleted
+    
+    def __post_init__(self):
+        """Initialize track state."""
+        self.age = 1
+        self.hit_streak = 1
+        self.time_since_update = 0
+    
+    def update(self, bbox: BoundingBox, confidence: float, min_hits: int = 3):
+        """Update track with new detection."""
+        self.bbox = bbox
+        self.confidence = confidence
+        self.hit_streak += 1
+        self.time_since_update = 0
+        
+        # Promote to confirmed state after enough hits
+        if self.hit_streak >= min_hits and self.state == "tentative":
+            self.state = "confirmed"
+    
+    def predict(self, max_disappeared: int = 30):
+        """Predict next position (placeholder for Kalman filter)."""
+        # Simple prediction: maintain current position
+        # In a full implementation, this would use velocity estimation
+        self.time_since_update += 1
+        self.age += 1
+        
+        # Mark for deletion if not updated for too long
+        if self.time_since_update > max_disappeared:
+            self.state = "deleted"
+    
+    def get_state_vector(self) -> np.ndarray:
+        """Get track state as vector for association."""
+        return np.array([
+            self.bbox.x + self.bbox.width / 2,  # center_x
+            self.bbox.y + self.bbox.height / 2,  # center_y
+            self.bbox.width,
+            self.bbox.height
+        ])
+
+
+class Tracker:
+    """Multi-object tracker using SORT-like algorithm."""
+    
+    def __init__(self, 
+                 max_disappeared: int = 30,
+                 min_hits: int = 3,
+                 iou_threshold: float = 0.3):
+        """Initialize tracker.
+        
+        Args:
+            max_disappeared: Max frames a track can be unmatched before deletion
+            min_hits: Minimum hits before a track is confirmed
+            iou_threshold: IoU threshold for association
+        """
+        self.max_disappeared = max_disappeared
+        self.min_hits = min_hits
+        self.iou_threshold = iou_threshold
+        
+        # Track management
+        self.tracks: Dict[int, Track] = {}
+        self.next_track_id = 1
+        
+        # Statistics
+        self.total_tracks_created = 0
+        self.active_tracks = 0
+        
+        logger.info(f"Tracker initialized:")
+        logger.info(f"  - Max disappeared: {max_disappeared} frames")
+        logger.info(f"  - Min hits: {min_hits}")
+        logger.info(f"  - IoU threshold: {iou_threshold}")
+    
+    def compute_iou(self, bbox1: BoundingBox, bbox2: BoundingBox) -> float:
+        """Compute Intersection over Union (IoU) between two bounding boxes.
+        
+        Args:
+            bbox1: First bounding box
+            bbox2: Second bounding box
+            
+        Returns:
+            float: IoU value (0.0 to 1.0)
+        """
+        # Calculate intersection coordinates
+        x1 = max(bbox1.x, bbox2.x)
+        y1 = max(bbox1.y, bbox2.y)
+        x2 = min(bbox1.x + bbox1.width, bbox2.x + bbox2.width)
+        y2 = min(bbox1.y + bbox1.height, bbox2.y + bbox2.height)
+        
+        # Check if there's no intersection
+        if x2 <= x1 or y2 <= y1:
+            return 0.0
+        
+        # Calculate intersection area
+        intersection = (x2 - x1) * (y2 - y1)
+        
+        # Calculate union area
+        area1 = bbox1.area
+        area2 = bbox2.area
+        union = area1 + area2 - intersection
+        
+        # Avoid division by zero
+        if union == 0:
+            return 0.0
+        
+        return intersection / union
+    
+    def associate_detections_to_tracks(self, 
+                                     detections: List[PersonDetection]) -> Tuple[List[Tuple[int, int]], List[int], List[int]]:
+        """Associate detections to existing tracks using IoU.
+        
+        Args:
+            detections: List of detections to associate
+            
+        Returns:
+            Tuple: (matched pairs, unmatched_detections, unmatched_tracks)
+        """
+        if not detections or not self.tracks:
+            return [], list(range(len(detections))), list(self.tracks.keys())
+        
+        # Compute IoU matrix - consider ALL tracks (confirmed and tentative)
+        if not self.tracks:
+            return [], list(range(len(detections))), []
+        
+        track_ids = list(self.tracks.keys())
+        iou_matrix = np.zeros((len(detections), len(track_ids)))
+        
+        for d, detection in enumerate(detections):
+            for t, track_id in enumerate(track_ids):
+                track = self.tracks[track_id]
+                iou_matrix[d, t] = self.compute_iou(detection.bbox, track.bbox)
+        
+        # Use Hungarian algorithm approximation (greedy matching)
+        matches = []
+        unmatched_detections = list(range(len(detections)))
+        unmatched_tracks = track_ids.copy()
+        
+        # Greedy matching based on IoU
+        while True:
+            # Find best match
+            if iou_matrix.size == 0:
+                break
+                
+            best_match = np.unravel_index(np.argmax(iou_matrix), iou_matrix.shape)
+            best_iou = iou_matrix[best_match]
+            
+            if best_iou < self.iou_threshold:
+                break
+            
+            # Add match
+            det_idx = best_match[0]
+            track_idx = best_match[1]
+            track_id = track_ids[track_idx]
+            
+            matches.append((det_idx, track_id))
+            
+            # Remove matched detection and track from unmatched lists
+            if det_idx in unmatched_detections:
+                unmatched_detections.remove(det_idx)
+            if track_id in unmatched_tracks:
+                unmatched_tracks.remove(track_id)
+            
+            # Remove row and column from IoU matrix
+            iou_matrix = np.delete(iou_matrix, best_match[0], axis=0)
+            iou_matrix = np.delete(iou_matrix, best_match[1], axis=1)
+            
+            # Update track_ids list
+            track_ids.pop(track_idx)
+            
+            if iou_matrix.size == 0:
+                break
+        
+        return matches, unmatched_detections, unmatched_tracks
+    
+    def update_tracks(self, detections: List[PersonDetection], frame_number: int) -> List[PersonDetection]:
+        """Update tracks with new detections.
+        
+        Args:
+            detections: List of person detections
+            frame_number: Current frame number
+            
+        Returns:
+            List[PersonDetection]: Updated detections with track IDs
+        """
+        # Predict existing tracks
+        for track in self.tracks.values():
+            track.predict()
+        
+        # Associate detections to tracks
+        matches, unmatched_detections, unmatched_tracks = self.associate_detections_to_tracks(detections)
+        
+        # Update matched tracks
+        updated_detections = detections.copy()
+        
+        for det_idx, track_id in matches:
+            detection = detections[det_idx]
+            track = self.tracks[track_id]
+            
+            # Update track
+            track.update(detection.bbox, detection.confidence)
+            
+            # Only assign track ID to detection if track is confirmed
+            if track.state == "confirmed":
+                updated_detections[det_idx].track_id = track_id
+                logger.debug(f"Updated confirmed track {track_id} with detection {det_idx}")
+            else:
+                # Keep track_id as None for tentative tracks
+                updated_detections[det_idx].track_id = None
+                logger.debug(f"Updated tentative track {track_id} with detection {det_idx}")
+        
+        # Create new tracks for unmatched detections
+        for det_idx in unmatched_detections:
+            detection = detections[det_idx]
+            
+            # Create new track
+            new_track = Track(
+                track_id=self.next_track_id,
+                bbox=detection.bbox,
+                confidence=detection.confidence
+            )
+            
+            self.tracks[self.next_track_id] = new_track
+            
+            # Don't assign track ID to detection until track is confirmed
+            updated_detections[det_idx].track_id = None
+            
+            logger.debug(f"Created new track {self.next_track_id}")
+            
+            self.next_track_id += 1
+            self.total_tracks_created += 1
+        
+        # Mark unmatched tracks for potential deletion
+        for track_id in unmatched_tracks:
+            track = self.tracks[track_id]
+            # track.predict() already called above, which increments time_since_update
+            
+            logger.debug(f"Track {track_id} unmatched for {track.time_since_update} frames")
+        
+        # Remove deleted tracks
+        deleted_tracks = [tid for tid, track in self.tracks.items() if track.state == "deleted"]
+        for track_id in deleted_tracks:
+            logger.debug(f"Deleting track {track_id}")
+            del self.tracks[track_id]
+        
+        # Update active tracks count
+        self.active_tracks = len([t for t in self.tracks.values() if t.state == "confirmed"])
+        
+        return updated_detections
+    
+    def get_active_tracks(self) -> List[Track]:
+        """Get list of active (confirmed) tracks.
+        
+        Returns:
+            List[Track]: Active tracks
+        """
+        return [track for track in self.tracks.values() if track.state == "confirmed"]
+    
+    def get_track_by_id(self, track_id: int) -> Optional[Track]:
+        """Get track by ID.
+        
+        Args:
+            track_id: Track ID to retrieve
+            
+        Returns:
+            Optional[Track]: Track if found, None otherwise
+        """
+        return self.tracks.get(track_id)
+    
+    def get_stats(self) -> dict:
+        """Get tracker statistics.
+        
+        Returns:
+            dict: Tracker statistics
+        """
+        confirmed_tracks = len([t for t in self.tracks.values() if t.state == "confirmed"])
+        tentative_tracks = len([t for t in self.tracks.values() if t.state == "tentative"])
+        
+        return {
+            'total_tracks': len(self.tracks),
+            'confirmed_tracks': confirmed_tracks,
+            'tentative_tracks': tentative_tracks,
+            'total_tracks_created': self.total_tracks_created,
+            'next_track_id': self.next_track_id,
+            'max_disappeared': self.max_disappeared,
+            'iou_threshold': self.iou_threshold
+        }
+    
+    def reset(self):
+        """Reset tracker state."""
+        self.tracks.clear()
+        self.next_track_id = 1
+        self.total_tracks_created = 0
+        self.active_tracks = 0
+        logger.info("Tracker reset")
+
+
+class ByteTrackTracker(Tracker):
+    """ByteTrack-inspired tracker with high/low confidence detection handling."""
+    
+    def __init__(self, 
+                 max_disappeared: int = 30,
+                 min_hits: int = 3,
+                 iou_threshold: float = 0.3,
+                 high_conf_threshold: float = 0.6,
+                 low_conf_threshold: float = 0.1):
+        """Initialize ByteTrack tracker.
+        
+        Args:
+            max_disappeared: Max frames a track can be unmatched
+            min_hits: Minimum hits before confirmation
+            iou_threshold: IoU threshold for association
+            high_conf_threshold: High confidence threshold
+            low_conf_threshold: Low confidence threshold
+        """
+        super().__init__(max_disappeared, min_hits, iou_threshold)
+        
+        self.high_conf_threshold = high_conf_threshold
+        self.low_conf_threshold = low_conf_threshold
+        
+        logger.info(f"ByteTrackTracker initialized with conf thresholds: {low_conf_threshold}-{high_conf_threshold}")
+    
+    def update_tracks(self, detections: List[PersonDetection], frame_number: int) -> List[PersonDetection]:
+        """Update tracks using ByteTrack strategy.
+        
+        Args:
+            detections: List of person detections
+            frame_number: Current frame number
+            
+        Returns:
+            List[PersonDetection]: Updated detections with track IDs
+        """
+        # Separate detections by confidence
+        high_conf_detections = [d for d in detections if d.confidence >= self.high_conf_threshold]
+        low_conf_detections = [d for d in detections if self.low_conf_threshold <= d.confidence < self.high_conf_threshold]
+        
+        logger.debug(f"Frame {frame_number}: {len(high_conf_detections)} high conf, {len(low_conf_detections)} low conf")
+        
+        # First pass: associate high confidence detections
+        updated_detections = super().update_tracks(high_conf_detections, frame_number)
+        
+        # Second pass: try to match low confidence detections to unmatched tracks
+        if low_conf_detections:
+            unmatched_tracks = [tid for tid, track in self.tracks.items() 
+                              if track.time_since_update > 0 and track.state == "confirmed"]
+            
+            if unmatched_tracks:
+                matches, unmatched_low_conf, _ = self.associate_detections_to_tracks(low_conf_detections)
+                
+                # Update matched low confidence detections
+                for det_idx, track_id in matches:
+                    detection = low_conf_detections[det_idx]
+                    track = self.tracks[track_id]
+                    
+                    # Update track with low confidence detection
+                    track.update(detection.bbox, detection.confidence)
+                    detection.track_id = track_id
+                    
+                    updated_detections.append(detection)
+                    logger.debug(f"Low conf detection matched to track {track_id}")
+        
+        return updated_detections
+
+
+def create_tracker(tracker_type: str = "sort", **kwargs) -> Tracker:
+    """Factory function to create different tracker types.
+    
+    Args:
+        tracker_type: Type of tracker ("sort" or "bytetrack")
+        **kwargs: Additional arguments for tracker
+        
+    Returns:
+        Tracker: Initialized tracker
+    """
+    if tracker_type.lower() == "bytetrack":
+        return ByteTrackTracker(**kwargs)
+    else:
+        return Tracker(**kwargs)
+
+
+def benchmark_tracker(tracker: Tracker, 
+                     detection_sequences: List[List[PersonDetection]], 
+                     verbose: bool = False) -> dict:
+    """Benchmark tracker performance.
+    
+    Args:
+        tracker: Tracker instance to benchmark
+        detection_sequences: List of detection lists (one per frame)
+        verbose: Whether to print detailed information
+        
+    Returns:
+        dict: Benchmark results
+    """
+    
+    start_time = time.time()
+    total_detections = 0
+    total_matches = 0
+    
+    for frame_num, detections in enumerate(detection_sequences):
+        updated_detections = tracker.update_tracks(detections, frame_num)
+        
+        matches = sum(1 for d in updated_detections if d.track_id is not None)
+        total_detections += len(detections)
+        total_matches += matches
+        
+        if verbose:
+            print(f"Frame {frame_num}: {len(detections)} detections, {matches} matched")
+    
+    total_time = time.time() - start_time
+    stats = tracker.get_stats()
+    
+    return {
+        'total_time': total_time,
+        'fps': len(detection_sequences) / total_time,
+        'total_detections': total_detections,
+        'total_matches': total_matches,
+        'match_rate': total_matches / max(total_detections, 1),
+        'tracker_stats': stats
+    }

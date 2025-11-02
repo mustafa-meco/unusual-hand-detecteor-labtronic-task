@@ -1,0 +1,9 @@
+# Minimal requirements for interview demo
+# Install with: pip install -r requirements_interview.txt
+
+opencv-python>=4.8.0
+numpy>=1.24.0
+onnxruntime>=1.16.0
+
+# Optional (for better hand detection)
+mediapipe>=0.10.0

@@ -1,0 +1,85 @@
+# Jetson NX Configuration
+# Hardware: NVIDIA Jetson Xavier NX (8GB RAM, Tegra X2)
+# Optimized for edge deployment with aggressive performance tuning
+
+system:
+  device: "cuda"
+  batch_size: 1
+  num_workers: 2
+  memory_limit_mb: 80  # Conservative for 8GB system
+
+# Person Detection - Optimized for Jetson
+person_detector:
+  model_path: "models/yolov8n-person.onnx"
+  confidence_threshold: 0.4  # Lower for better recall on edge
+  person_height_min: 50
+  person_height_max: 150
+  nms_threshold: 0.5
+
+# Pose Estimation - Lightweight
+pose_estimator:
+  model_complexity: 0  # Fastest for Jetson
+  min_detection_confidence: 0.4
+  min_tracking_confidence: 0.4
+  wrist_keypoints: [15, 16]
+
+# Hand Processing - Smaller crops
+hand_cropper:
+  expansion_factor: 1.3  # Smaller crop for performance
+  target_size: [96, 96]  # Smaller than default
+  heuristic_width_ratio: 0.2
+
+# Temporal Enhancement - Reduced buffer
+enhancer:
+  buffer_size: 3  # Smaller buffer for memory
+  upscale_factor: 1.5  # Less upscaling
+  method: "bicubic"
+  latency_budget_ms: 3
+
+# Object Classification - TensorRT optimized
+objectness_classifier:
+  model_path: "models/mobilenetv3-objectness.onnx"
+  threshold: 0.65  # Slightly lower
+
+object_classifier:
+  model_path: "models/mobilenetv3-classifier.onnx"
+  threshold: 0.65
+  classes: ["phone", "bag", "cup", "umbrella"]
+
+# Novelty Detection
+novelty_detector:
+  model_path: "models/novelty-svm.pkl"
+  weirdness_threshold: 0.7
+  mahalanobis_fallback: true
+
+# Tracking - Lightweight
+tracker:
+  algorithm: "sort"  # Lighter than ByteTrack
+  track_lifetime: 20  # Shorter lifetime
+  iou_threshold: 0.4
+
+# Visualization - Minimal
+visualizer:
+  person_color: [0, 255, 0]
+  hand_color: [255, 0, 0]
+  object_color: [0, 255, 255]  
+  unusual_color: [0, 0, 255]
+  font_scale: 0.5  # Smaller text
+  thickness: 1     # Thinner lines
+  show_fps: true
+  show_confidence: false  # Hide to reduce overlay cost
+
+# Logging
+logging:
+  format: "json"
+  level: "WARNING"  # Less verbose
+  max_file_size_mb: 50
+  backup_count: 3
+  privacy_safe: true
+
+# Performance - Jetson tuned
+performance:
+  target_fps: 8   # Conservative target
+  max_latency_ms: 250
+  profile_modules: false
+  skip_frames: 1  # Skip every other frame if needed

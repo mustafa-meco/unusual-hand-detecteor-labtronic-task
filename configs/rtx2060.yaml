@@ -1,0 +1,88 @@
+# RTX 2060 Configuration  
+# Hardware: NVIDIA GeForce RTX 2060 (6GB VRAM)
+# Optimized for development workstation with high throughput
+
+system:
+  device: "cuda"
+  batch_size: 2  # Can handle larger batches
+  num_workers: 4
+  memory_limit_mb: 120  # More memory available
+
+# Person Detection - High performance with improved detection
+person_detector:
+  model_path: "models/yolov8n-person.onnx"
+  confidence_threshold: 0.3
+  person_height_min: 20
+  person_height_max: 800
+  nms_threshold: 0.4
+
+# Pose Estimation - Higher accuracy
+pose_estimator:
+  model_complexity: 1  # Balanced accuracy/speed
+  min_detection_confidence: 0.5
+  min_tracking_confidence: 0.5
+  wrist_keypoints: [15, 16]
+
+# Multi-Object Tracking - Optimized for GPU performance
+tracker:
+  algorithm: "sort"
+  max_disappeared: 8   # Faster deletion for high-performance processing
+  min_hits: 2          # Quick confirmation for stable tracking
+  iou_threshold: 0.6   # Stricter matching for accurate associations
+
+# Hand Processing - Full resolution
+hand_cropper:
+  expansion_factor: 1.5
+  target_size: [128, 128]  # Full resolution
+  heuristic_width_ratio: 0.2
+
+# Temporal Enhancement - Full buffer
+enhancer:
+  buffer_size: 5
+  upscale_factor: 2
+  method: "bicubic"
+  latency_budget_ms: 2
+
+# Object Classification - TensorRT with FP16
+objectness_classifier:
+  model_path: "models/mobilenetv3-objectness.onnx"
+  threshold: 0.7
+
+object_classifier:
+  model_path: "models/mobilenetv3-classifier.onnx"
+  threshold: 0.7
+  classes: ["phone", "bag", "cup", "umbrella"]
+
+# Novelty Detection
+novelty_detector:
+  model_path: "models/novelty-svm.pkl"
+  weirdness_threshold: 0.7
+  mahalanobis_fallback: true
+
+# Note: Tracker config moved above to avoid duplicates
+
+# Visualization - Full featured
+visualizer:
+  person_color: [0, 255, 0]
+  hand_color: [255, 0, 0]
+  object_color: [0, 255, 255]
+  unusual_color: [0, 0, 255]
+  font_scale: 0.6
+  thickness: 2
+  show_fps: true
+  show_confidence: true
+
+# Logging - Verbose for development
+logging:
+  format: "json"
+  level: "INFO"
+  max_file_size_mb: 100
+  backup_count: 5
+  privacy_safe: true
+
+# Performance - High throughput
+performance:
+  target_fps: 15  # High target
+  max_latency_ms: 150
+  profile_modules: true  # Enable profiling
+  skip_frames: 0  # Process all frames
